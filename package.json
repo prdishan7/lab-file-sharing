@@ -1,0 +1,9 @@
+{
+  "name": "lab-file-sharing",
+  "version": "1.0.0",
+  "description": "Local network file sharing system for computer labs (Teacher -> Students)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

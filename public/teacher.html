@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Teacher Studio — LabShare</title>
+  <link rel="stylesheet" href="/public/style.css" />
+</head>
+<body>
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <a href="/teacher" class="wordmark">
+        <span class="wordmark-mark">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><polyline points="7 11 12 16 17 11"/><line x1="12" y1="3" x2="12" y2="16"/></svg>
+        </span>
+        <span>LabShare</span>
+      </a>
+      <div class="nav-right">
+        <span class="sync-status" id="syncStatus">
+          <span class="sync-dot"></span>
+          <span>Live</span>
+        </span>
+        <div class="nav-tabs">
+          <a href="/" class="nav-tab">Student View</a>
+          <a href="/teacher" class="nav-tab active">Teacher</a>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main class="page">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">Teacher File Share</h1>
+        <p class="page-subtitle">Drop files below to share them with students on your lab network.</p>
+      </div>
+      <div class="stats-chip" id="statsChip">0 shared · 0 B</div>
+    </div>
+
+    <div class="share-banner" id="shareBanner">
+      <div>
+        <div class="share-banner-title" id="shareBannerTitle">Sharing is Active</div>
+        <div class="share-banner-sub" id="shareBannerSub">Students open this link to download files</div>
+      </div>
+      <div class="banner-actions">
+        <div class="url-list" id="lanUrls"></div>
+        <button id="toggleSharingBtn" type="button" class="btn btn-danger btn-sm">Stop Sharing</button>
+      </div>
+    </div>
+
+    <section class="card">
+      <div id="dropZone" class="drop-zone-big">
+        <div class="drop-illustration">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </div>
+        <div class="drop-title">Drag &amp; drop files here to share</div>
+        <div class="drop-sub">PDFs, ZIPs, code files, slides, or videos — any size works</div>
+        <button id="selectBtn" type="button" class="btn btn-primary">
+          Choose Files from Computer
+        </button>
+        <input type="file" id="fileInput" multiple class="hidden" />
+      </div>
+
+      <div class="upload-controls">
+        <input
+          type="text"
+          id="noteInput"
+          class="input"
+          maxlength="200"
+          placeholder="Optional note for students (e.g., Lab 4 Worksheet — Extract to Desktop)"
+        />
+      </div>
+
+      <div id="uploadQueue" class="upload-queue"></div>
+    </section>
+
+    <div class="controls-bar">
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input
+          type="search"
+          id="searchInput"
+          class="input"
+          placeholder="Search shared files..."
+          autocomplete="off"
+        />
+      </div>
+      <button id="clearAllBtn" class="btn btn-danger btn-sm hidden">Clear All</button>
+    </div>
+
+    <div class="file-list" id="fileList"></div>
+  </main>
+
+  <script src="/public/app.js"></script>
+  <script>
+    const lanUrlsEl = document.getElementById('lanUrls');
+    const shareBanner = document.getElementById('shareBanner');
+    const shareBannerTitle = document.getElementById('shareBannerTitle');
+    const shareBannerSub = document.getElementById('shareBannerSub');
+    const toggleSharingBtn = document.getElementById('toggleSharingBtn');
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const selectBtn = document.getElementById('selectBtn');
+    const noteInput = document.getElementById('noteInput');
+    const uploadQueue = document.getElementById('uploadQueue');
+    const fileListEl = document.getElementById('fileList');
+    const statsChip = document.getElementById('statsChip');
+    const searchInput = document.getElementById('searchInput');
+    const clearAllBtn = document.getElementById('clearAllBtn');
+
+    let files = [];
+    let sharingActive = true;
+
+    function updateSharingUI() {
+      shareBanner.classList.toggle('paused', !sharingActive);
+      if (sharingActive) {
+        shareBannerTitle.textContent = 'Sharing is Active';
+        shareBannerSub.textContent = 'Students open this link to download files';
+        toggleSharingBtn.textContent = 'Stop Sharing';
+        toggleSharingBtn.className = 'btn btn-danger btn-sm';
+      } else {
+        shareBannerTitle.textContent = 'Sharing is Paused';
+        shareBannerSub.textContent = 'Students cannot see or download files right now';
+        toggleSharingBtn.textContent = 'Start Sharing';
+        toggleSharingBtn.className = 'btn btn-mint btn-sm';
+      }
+    }
+
+    toggleSharingBtn.addEventListener('click', async () => {
+      const res = await fetch('/api/sharing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: !sharingActive }),
+      });
+      const data = await res.json();
+      sharingActive = Boolean(data.sharingActive);
+      updateSharingUI();
+    });
+
+    async function init() {
+      const res = await fetch('/api/info');
+      const info = await res.json();
+      sharingActive = info.sharingActive !== false;
+      updateSharingUI();
+      renderLanUrls(info.lanUrls || [], info.port);
+      loadFiles();
+    }
+
+    function renderLanUrls(urls, port) {
+      const list = urls.length > 0 ? urls : [`http://localhost:${port}`];
+      lanUrlsEl.innerHTML = list
+        .map(
+          (u) => `
+          <div class="url-pill">
+            <span class="url-text">${escapeHtml(u)}</span>
+            <button type="button" class="btn-copy" data-url="${escapeHtml(u)}">Copy</button>
+          </div>
+        `
+        )
+        .join('');
+
+      lanUrlsEl.querySelectorAll('.btn-copy').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(btn.dataset.url);
+            btn.textContent = 'Copied!';
+            setTimeout(() => (btn.textContent = 'Copy'), 1500);
+          } catch {
+            btn.textContent = 'Ctrl+C';
+          }
+        });
+      });
+    }
+
+    async function loadFiles() {
+      const res = await fetch('/api/files');
+      const data = await res.json();
+      files = data.files || [];
+      renderFiles();
+    }
+
+    function renderFiles() {
+      const q = searchInput.value.trim().toLowerCase();
+      const filtered = q
+        ? files.filter(
+            (f) =>
+              f.originalName.toLowerCase().includes(q) ||
+              (f.note && f.note.toLowerCase().includes(q))
+          )
+        : files;
+
+      const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
+      statsChip.textContent = `${files.length} ${files.length === 1 ? 'file' : 'files'} · ${formatBytes(totalBytes)}`;
+      clearAllBtn.classList.toggle('hidden', files.length === 0);
+
+      if (filtered.length === 0) {
+        fileListEl.innerHTML = `
+          <div class="empty-box">
+            ${ICONS.inbox}
+            <p>${q ? 'No files match your search.' : 'No files shared yet. Drop files in the box above to share them with students.'}</p>
+          </div>
+        `;
+        return;
+      }
+
+      fileListEl.innerHTML = filtered
+        .map((f) => {
+          const noteHtml = f.note ? `<div class="file-note">${escapeHtml(f.note)}</div>` : '';
+          return `
+            <div class="file-row">
+              <div class="file-main">
+                ${getExtBadge(f.originalName)}
+                <div class="file-meta-wrap">
+                  <div class="file-name">${escapeHtml(f.originalName)}</div>
+                  <div class="file-sub">
+                    <span>${formatBytes(f.size)}</span>
+                    <span>•</span>
+                    <span>${formatTime(f.uploadedAt)}</span>
+                    <span>•</span>
+                    <span><strong>${f.downloads || 0}</strong> downloads</span>
+                  </div>
+                  ${noteHtml}
+                </div>
+              </div>
+              <div class="file-actions">
+                <a href="/download/${encodeURIComponent(f.id)}" class="btn btn-soft btn-sm">${ICONS.download} Download</a>
+                <button type="button" class="btn btn-danger btn-sm delete-btn" data-id="${escapeHtml(f.id)}">${ICONS.trash} Remove</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      fileListEl.querySelectorAll('.delete-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await fetch(`/api/files/${encodeURIComponent(btn.dataset.id)}`, {
+            method: 'DELETE',
+          });
+          loadFiles();
+        });
+      });
+    }
+
+    searchInput.addEventListener('input', renderFiles);
+
+    clearAllBtn.addEventListener('click', async () => {
+      if (!confirm('Remove all shared files?')) return;
+      await fetch('/api/files', { method: 'DELETE' });
+      loadFiles();
+    });
+
+    function uploadFiles(fileList) {
+      const note = noteInput.value.trim();
+      for (const file of fileList) {
+        uploadSingleFile(file, note);
+      }
+    }
+
+    function uploadSingleFile(file, note) {
+      const itemEl = document.createElement('div');
+      itemEl.className = 'upload-item';
+      itemEl.innerHTML = `
+        <div class="upload-item-top">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(file.name)}</span>
+          <span class="pct">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill"></div></div>
+      `;
+      uploadQueue.prepend(itemEl);
+
+      const pctEl = itemEl.querySelector('.pct');
+      const fillEl = itemEl.querySelector('.progress-fill');
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+      if (note) {
+        xhr.setRequestHeader('X-File-Note', encodeURIComponent(note));
+      }
+
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) {
+          const pct = Math.round((e.loaded / e.total) * 100);
+          fillEl.style.width = `${pct}%`;
+          pctEl.textContent = `${pct}%`;
+        }
+      });
+
+      xhr.addEventListener('load', () => {
+        if (xhr.status === 201) {
+          fillEl.style.width = '100%';
+          pctEl.textContent = 'Shared!';
+          loadFiles();
+          setTimeout(() => itemEl.remove(), 2500);
+        } else {
+          fillEl.style.background = 'var(--danger)';
+          pctEl.textContent = 'Failed';
+        }
+      });
+
+      xhr.addEventListener('error', () => {
+        fillEl.style.background = 'var(--danger)';
+        pctEl.textContent = 'Error';
+      });
+
+      xhr.send(file);
+    }
+
+    dropZone.addEventListener('click', (e) => {
+      if (e.target !== selectBtn) fileInput.click();
+    });
+    selectBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      fileInput.click();
+    });
+
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files.length > 0) {
+        uploadFiles(fileInput.files);
+        fileInput.value = '';
+      }
+    });
+
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.classList.remove('dragover');
+    });
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files.length > 0) {
+        uploadFiles(e.dataTransfer.files);
+      }
+    });
+
+    const evtSource = new EventSource('/api/events');
+    evtSource.addEventListener('files-updated', loadFiles);
+    evtSource.addEventListener('download-count', (e) => {
+      try {
+        const { id, downloads } = JSON.parse(e.data);
+        const target = files.find((f) => f.id === id);
+        if (target) {
+          target.downloads = downloads;
+          renderFiles();
+        }
+      } catch {}
+    });
+
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Class Files — LabShare</title>
+  <link rel="stylesheet" href="/public/style.css" />
+</head>
+<body>
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="wordmark">
+        <span class="wordmark-mark">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><polyline points="7 11 12 16 17 11"/><line x1="12" y1="3" x2="12" y2="16"/></svg>
+        </span>
+        <span>LabShare</span>
+      </a>
+      <div class="nav-right">
+        <span class="sync-status" id="syncStatus" title="Auto-updates when teacher shares files">
+          <span class="sync-dot"></span>
+          <span id="syncText">Live</span>
+        </span>
+        <div class="nav-tabs hidden" id="hostNav">
+          <a href="/" class="nav-tab active">Student View</a>
+          <a href="/teacher" class="nav-tab">Teacher</a>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main class="page">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">Today's Lab Files</h1>
+        <p class="page-subtitle">Download files shared by your teacher — updates automatically.</p>
+      </div>
+      <div class="stats-chip" id="statsChip">0 files · 0 B</div>
+    </div>
+
+    <div class="controls-bar">
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input
+          type="search"
+          id="searchInput"
+          class="input"
+          placeholder="Search files or notes..."
+          autocomplete="off"
+        />
+      </div>
+      <div class="filter-pills" id="filterPills">
+        <button type="button" class="pill active" data-cat="all">All</button>
+        <button type="button" class="pill" data-cat="documents">Docs</button>
+        <button type="button" class="pill" data-cat="archives">Archives</button>
+        <button type="button" class="pill" data-cat="code">Code</button>
+        <button type="button" class="pill" data-cat="media">Media</button>
+      </div>
+    </div>
+
+    <div class="file-list" id="fileList">
+      <div class="empty-box"><p>Loading shared files...</p></div>
+    </div>
+  </main>
+
+  <script src="/public/app.js"></script>
+  <script>
+    const fileListEl = document.getElementById('fileList');
+    const searchInput = document.getElementById('searchInput');
+    const statsChip = document.getElementById('statsChip');
+    const syncStatus = document.getElementById('syncStatus');
+    const syncText = document.getElementById('syncText');
+    const filterPills = document.getElementById('filterPills');
+    const hostNav = document.getElementById('hostNav');
+
+    if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+      hostNav.classList.remove('hidden');
+    }
+
+    let allFiles = [];
+    let sharingActive = true;
+    let activeCategory = 'all';
+
+    function renderFiles() {
+      if (!sharingActive) {
+        statsChip.textContent = 'Paused';
+        fileListEl.innerHTML = `
+          <div class="empty-box">
+            ${ICONS.inbox}
+            <p>File sharing is currently paused by your teacher. When they start sharing, files will appear here automatically.</p>
+          </div>
+        `;
+        return;
+      }
+
+      const q = searchInput.value.trim().toLowerCase();
+      const filtered = allFiles.filter((f) => {
+        const matchesQuery =
+          !q ||
+          f.originalName.toLowerCase().includes(q) ||
+          (f.note && f.note.toLowerCase().includes(q));
+        const matchesCat =
+          activeCategory === 'all' || getFileCategory(f.originalName) === activeCategory;
+        return matchesQuery && matchesCat;
+      });
+
+      const totalBytes = filtered.reduce((sum, f) => sum + (f.size || 0), 0);
+      statsChip.textContent = `${filtered.length} ${filtered.length === 1 ? 'file' : 'files'} · ${formatBytes(totalBytes)}`;
+
+      if (filtered.length === 0) {
+        fileListEl.innerHTML = `
+          <div class="empty-box">
+            ${ICONS.inbox}
+            <p>${q || activeCategory !== 'all' ? 'No files match your filter.' : 'No files have been shared yet. When your teacher uploads something, it will appear here automatically!'}</p>
+          </div>
+        `;
+        return;
+      }
+
+      fileListEl.innerHTML = filtered
+        .map((f) => {
+          const previewBtn = isPreviewable(f.mimeType, f.originalName)
+            ? `<a href="/preview/${encodeURIComponent(f.id)}" target="_blank" rel="noopener" class="btn btn-soft btn-sm">${ICONS.eye} Preview</a>`
+            : '';
+          const noteHtml = f.note ? `<div class="file-note">${escapeHtml(f.note)}</div>` : '';
+          return `
+            <div class="file-row">
+              <div class="file-main">
+                ${getExtBadge(f.originalName)}
+                <div class="file-meta-wrap">
+                  <div class="file-name">${escapeHtml(f.originalName)}</div>
+                  <div class="file-sub">
+                    <span>${formatBytes(f.size)}</span>
+                    <span>•</span>
+                    <span>${formatTime(f.uploadedAt)}</span>
+                  </div>
+                  ${noteHtml}
+                </div>
+              </div>
+              <div class="file-actions">
+                ${previewBtn}
+                <a href="/download/${encodeURIComponent(f.id)}" class="btn btn-primary btn-sm">${ICONS.download} Download</a>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    async function loadFiles() {
+      try {
+        const res = await fetch('/api/files');
+        const data = await res.json();
+        sharingActive = data.sharingActive !== false;
+        allFiles = data.files || [];
+        renderFiles();
+      } catch (err) {
+        console.error('Failed to load files:', err);
+      }
+    }
+
+    searchInput.addEventListener('input', renderFiles);
+
+    filterPills.querySelectorAll('.pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        filterPills.querySelectorAll('.pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeCategory = btn.dataset.cat;
+        renderFiles();
+      });
+    });
+
+    function connectEvents() {
+      const evtSource = new EventSource('/api/events');
+      evtSource.addEventListener('connected', () => {
+        syncStatus.classList.remove('offline');
+        syncText.textContent = 'Live';
+      });
+      evtSource.addEventListener('files-updated', loadFiles);
+      evtSource.onerror = () => {
+        syncStatus.classList.add('offline');
+        syncText.textContent = 'Reconnecting';
+      };
+    }
+
+    loadFiles();
+    connectEvents();
+  </script>
+</body>
+</html>

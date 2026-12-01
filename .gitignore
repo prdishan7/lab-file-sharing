@@ -1,0 +1,6 @@
+shared_files/
+metadata.json
+settings.json
+node_modules/
+.DS_Store
+Thumbs.db
